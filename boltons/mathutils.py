@@ -69,6 +69,41 @@ def clamp(x, lower=float('-inf'), upper=float('inf')):
     return min(max(x, lower), upper)
 
 
+def _iter_ranges(ranges):
+    for lower, upper in ranges:
+        if upper < lower:
+            raise ValueError('expected upper bound (%r) >= lower bound (%r)'
+                             % (upper, lower))
+        yield lower, upper
+
+
+def range_union(ranges):
+    ordered = sorted(_iter_ranges(ranges), key=lambda bounds: bounds[0])
+    merged = []
+    for lower, upper in ordered:
+        if merged and not merged[-1][1] < lower:
+            previous_lower, previous_upper = merged[-1]
+            if previous_upper < upper:
+                merged[-1] = (previous_lower, upper)
+        else:
+            merged.append((lower, upper))
+    return merged
+
+
+def range_intersection(ranges):
+    iterator = iter(_iter_ranges(ranges))
+    first = next(iterator, None)
+    if first is None:
+        return None
+    lower, upper = first
+    for next_lower, next_upper in iterator:
+        if lower < next_lower:
+            lower = next_lower
+        if next_upper < upper:
+            upper = next_upper
+    return None if upper < lower else (lower, upper)
+
+
 def ceil(x, options=None):
     """Return the ceiling of *x*. If *options* is set, return the smallest
     integer or float from *options* that is greater than or equal to

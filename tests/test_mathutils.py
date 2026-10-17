@@ -1,5 +1,8 @@
-from pytest import raises
-from boltons.mathutils import clamp, ceil, floor, Bits
+from datetime import date
+from itertools import product
+
+from pytest import raises, mark
+from boltons.mathutils import clamp, ceil, floor, Bits, range_union, range_intersection
 import math
 
 INF, NAN = float('inf'), float('nan')
@@ -13,6 +16,84 @@ OUT_OF_RANGE_UPPER = 2500
 VALID_LOWER = 247
 VALID_UPPER = 2314
 VALID_BETWEEN = 248.5
+
+
+@mark.parametrize('ranges, union, intersection', [
+    ([(1, 5), (2, 6), (1, 4)], [(1, 6)], (2, 4)),
+    ([(1, 5), (6, 8), (7, 9)], [(1, 5), (6, 9)], None),
+    ([], [], None),
+    ([(2, 2)], [(2, 2)], (2, 2)),
+    ([(3, 5), (1, 3)], [(1, 5)], (3, 3)),
+    ([(1, 9), (2, 3), (1, 9)], [(1, 9)], (2, 3)),
+    ([(5, 6), (-3, -1), (0, 2)], [(-3, -1), (0, 2), (5, 6)], None),
+    ([(0.5, 1.5), (1.0, 2.5)], [(0.5, 2.5)], (1.0, 1.5)),
+    ([(float('-inf'), 0), (0, float('inf'))],
+     [(float('-inf'), float('inf'))], (0, 0)),
+    ([('a', 'f'), ('c', 'z')], [('a', 'z')], ('c', 'f')),
+])
+def test_range_operations(ranges, union, intersection):
+    assert range_union(ranges) == union
+    assert range_intersection(ranges) == intersection
+
+
+def test_range_operations_dates():
+    ranges = [(date(2026, 10, 1), date(2026, 10, 5)),
+              (date(2026, 10, 3), date(2026, 10, 8))]
+    assert range_union(ranges) == [(date(2026, 10, 1), date(2026, 10, 8))]
+    assert range_intersection(ranges) == (date(2026, 10, 3), date(2026, 10, 5))
+
+
+def test_range_operations_generators_and_no_mutation():
+    ranges = [[6, 9], [1, 4], [3, 7]]
+    assert range_union(iter(ranges)) == [(1, 9)]
+    assert range_intersection(iter(ranges)) is None
+    assert ranges == [[6, 9], [1, 4], [3, 7]]
+
+
+@mark.parametrize('operation', [range_union, range_intersection])
+@mark.parametrize('ranges', [[(3, 1)], [(0, 1), (4, 5), (8, 2)],
+                             [(1,)], [(1, 2, 3)]])
+def test_range_operations_invalid_ranges(operation, ranges):
+    with raises(ValueError):
+        operation(iter(ranges))
+
+
+@mark.parametrize('operation', [range_union, range_intersection])
+def test_range_operations_incomparable_endpoints(operation):
+    with raises(TypeError):
+        operation([(1, 'two')])
+
+
+def test_range_operations_less_than_only():
+    class Endpoint:
+        def __init__(self, value):
+            self.value = value
+
+        def __lt__(self, other):
+            return self.value < other.value
+
+    first, middle, last = [Endpoint(value) for value in (1, 3, 5)]
+    ranges = [(middle, last), (first, middle)]
+    assert range_union(ranges) == [(first, last)]
+    assert range_intersection(ranges) == (middle, middle)
+
+
+def test_range_operations_exhaustive_membership():
+    intervals = [(lower, upper) for lower in range(4)
+                 for upper in range(lower, 4)]
+    for ranges in product(intervals, repeat=3):
+        union = range_union(ranges)
+        intersection = range_intersection(ranges)
+        for point in (value / 2 for value in range(-1, 8)):
+            assert any(lower <= point <= upper for lower, upper in union) == any(
+                lower <= point <= upper for lower, upper in ranges)
+            assert (intersection is not None
+                    and intersection[0] <= point <= intersection[1]) == all(
+                lower <= point <= upper for lower, upper in ranges)
+        assert all(previous[1] < following[0]
+                   for previous, following in zip(union, union[1:]))
+        assert range_union(union) == union
+
 
 def test_clamp_examples():
     """some examples for clamp()"""

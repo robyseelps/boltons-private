@@ -494,17 +494,17 @@ def windowed_iter(src, size, fill=_UNSET):
     tees = itertools.tee(src, size)
     if fill is _UNSET:
         try:
-            for i, t in enumerate(tees):
-                for _ in range(i):
-                    next(t)
+            for offset, iterator in enumerate(tees):
+                if offset:
+                    next(itertools.islice(iterator, offset - 1, offset))
         except StopIteration:
             return zip([])
         return zip(*tees)
 
-    for i, t in enumerate(tees):
-        for _ in range(i):
+    for offset, iterator in enumerate(tees):
+        if offset:
             try:
-                next(t)
+                next(itertools.islice(iterator, offset - 1, offset))
             except StopIteration:
                 continue
     return zip_longest(*tees, fillvalue=fill)

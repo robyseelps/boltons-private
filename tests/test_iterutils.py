@@ -640,6 +640,69 @@ def test_windowed_filled():
 
     assert list(windowed_iter(range(4), 3)) == [(0, 1, 2), (1, 2, 3)]
     assert list(windowed_iter(range(4), 3, fill=None)) == [(0, 1, 2), (1, 2, 3), (2, 3, None), (3, None, None)]
+
+
+def test_windowed_matches_slices():
+    marker = object()
+    for length in range(12):
+        source = list(range(length))
+        for size in range(12):
+            expected = [tuple(source[start:start + size])
+                        for start in range(max(0, length - size + 1))] if size else []
+            assert list(windowed_iter(iter(source), size)) == expected
+            padded = [tuple((source[start:start + size] + [marker] * size)[:size])
+                      for start in range(length)] if size else []
+            assert list(windowed_iter(iter(source), size, fill=marker)) == padded
+
+
+def test_windowed_preserves_eager_prefill_and_lazy_output():
+    consumed = []
+
+    def source():
+        for value in range(10):
+            consumed.append(value)
+            yield value
+
+    windows = windowed_iter(source(), 4)
+    assert consumed == [0, 1, 2]
+    assert next(windows) == (0, 1, 2, 3)
+    assert consumed == [0, 1, 2, 3]
+    assert next(windows) == (1, 2, 3, 4)
+    assert consumed == [0, 1, 2, 3, 4]
+
+
+def test_windowed_propagates_source_errors():
+    def source():
+        yield 1
+        raise RuntimeError('source failed')
+
+    with pytest.raises(RuntimeError, match='source failed'):
+        windowed_iter(source(), 4)
+    with pytest.raises(RuntimeError, match='source failed'):
+        windowed_iter(source(), 4, fill=None)
+
+
+def test_windowed_size_validation():
+    with pytest.raises(ValueError):
+        windowed_iter(range(4), -1)
+    with pytest.raises(TypeError):
+        windowed_iter(range(4), 1.5)
+
+    class Size:
+        def __index__(self):
+            return 2
+
+    assert list(windowed_iter(range(3), Size())) == [(0, 1), (1, 2)]
+
+
+def test_windowed_infinite_input():
+    from itertools import count, islice
+
+    expected = [tuple(range(start, start + 5)) for start in range(10)]
+    assert list(islice(windowed_iter(count(), 5), 10)) == expected
+    assert list(islice(windowed_iter(count(), 5, fill=None), 10)) == expected
+
+
 # Tests for partition
 
 def test_partition_default():
