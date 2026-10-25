@@ -19,17 +19,16 @@ VALID_BETWEEN = 248.5
 
 
 @mark.parametrize('ranges, union, intersection', [
-    ([(1, 5), (2, 6), (1, 4)], [(1, 6)], (2, 4)),
-    ([(1, 5), (6, 8), (7, 9)], [(1, 5), (6, 9)], None),
-    ([], [], None),
-    ([(2, 2)], [(2, 2)], (2, 2)),
-    ([(3, 5), (1, 3)], [(1, 5)], (3, 3)),
-    ([(1, 9), (2, 3), (1, 9)], [(1, 9)], (2, 3)),
-    ([(5, 6), (-3, -1), (0, 2)], [(-3, -1), (0, 2), (5, 6)], None),
-    ([(0.5, 1.5), (1.0, 2.5)], [(0.5, 2.5)], (1.0, 1.5)),
-    ([(float('-inf'), 0), (0, float('inf'))],
-     [(float('-inf'), float('inf'))], (0, 0)),
-    ([('a', 'f'), ('c', 'z')], [('a', 'z')], ('c', 'f')),
+    ([(1, 5), (2, 6), (1, 4)], [(1, 6)], (2, 4)),  # overlapping ranges merge
+    ([(1, 5), (6, 8), (7, 9)], [(1, 5), (6, 9)], None),  # disjoint ranges
+    ([], [], None),  # empty input
+    ([(2, 2)], [(2, 2)], (2, 2)),  # single point range
+    ([(3, 5), (1, 3)], [(1, 5)], (3, 3)),  # touching at endpoint (closed semantics)
+    ([(1, 9), (2, 3), (1, 9)], [(1, 9)], (2, 3)),  # duplicates and containment
+    ([(5, 6), (-3, -1), (0, 2)], [(-3, -1), (0, 2), (5, 6)], None),  # unsorted input
+    ([(0.5, 1.5), (1.0, 2.5)], [(0.5, 2.5)], (1.0, 1.5)),  # float endpoints
+    ([(float('-inf'), 0), (0, float('inf'))], [(float('-inf'), float('inf'))], (0, 0)),  # infinite ranges
+    ([('a', 'f'), ('c', 'z')], [('a', 'z')], ('c', 'f')),  # string endpoints
 ])
 def test_range_operations(ranges, union, intersection):
     assert range_union(ranges) == union
@@ -37,13 +36,18 @@ def test_range_operations(ranges, union, intersection):
 
 
 def test_range_operations_dates():
-    ranges = [(date(2026, 10, 1), date(2026, 10, 5)),
-              (date(2026, 10, 3), date(2026, 10, 8))]
+    """
+    Range operations work with any comparable type, including dates.
+    """
+    ranges = [(date(2026, 10, 1), date(2026, 10, 5)), (date(2026, 10, 3), date(2026, 10, 8))]
     assert range_union(ranges) == [(date(2026, 10, 1), date(2026, 10, 8))]
     assert range_intersection(ranges) == (date(2026, 10, 3), date(2026, 10, 5))
 
 
 def test_range_operations_generators_and_no_mutation():
+    """
+    Range operations accept generators and don't mutate input.
+    """
     ranges = [[6, 9], [1, 4], [3, 7]]
     assert range_union(iter(ranges)) == [(1, 9)]
     assert range_intersection(iter(ranges)) is None
@@ -51,8 +55,7 @@ def test_range_operations_generators_and_no_mutation():
 
 
 @mark.parametrize('operation', [range_union, range_intersection])
-@mark.parametrize('ranges', [[(3, 1)], [(0, 1), (4, 5), (8, 2)],
-                             [(1,)], [(1, 2, 3)]])
+@mark.parametrize('ranges', [[(3, 1)], [(0, 1), (4, 5), (8, 2)], [(1,)], [(1, 2, 3)]])
 def test_range_operations_invalid_ranges(operation, ranges):
     with raises(ValueError):
         operation(iter(ranges))
@@ -65,6 +68,9 @@ def test_range_operations_incomparable_endpoints(operation):
 
 
 def test_range_operations_less_than_only():
+    """
+    Range operations work with objects that only implement __lt__ (<).
+    """
     class Endpoint:
         def __init__(self, value):
             self.value = value
@@ -72,26 +78,48 @@ def test_range_operations_less_than_only():
         def __lt__(self, other):
             return self.value < other.value
 
-    first, middle, last = [Endpoint(value) for value in (1, 3, 5)]
+    first = Endpoint(1)
+    middle = Endpoint(3)
+    last = Endpoint(5)
     ranges = [(middle, last), (first, middle)]
     assert range_union(ranges) == [(first, last)]
     assert range_intersection(ranges) == (middle, middle)
 
 
 def test_range_operations_exhaustive_membership():
-    intervals = [(lower, upper) for lower in range(4)
-                 for upper in range(lower, 4)]
+    """
+    Exhaustive verification of range union and intersection properties.
+
+    The test strategy is based on boundary-value analysis:
+    - Enumerate all three-range combinations from a small interval domain.
+    - Sample at half-step intervals to test boundaries, interiors and invalid regions.
+    - Verify set-theoretic properties including membership, idempotence and canonical form.
+
+    Half-step sampling (e.g. -0.5, 0, 0.5, ..., 3.5) ensures:
+    - On-point testing. Exact boundary values (0, 1, 2, 3)
+    - Off-point testing. Values just outside valid range (-0.5, 3.5)
+    - Interior testing. Values between boundaries (0.5, 1.5, 2.5)
+
+    This detects off-by-one errors and closed vs open interval bugs.
+
+    References:
+    - Boundary-value analysis: https://en.wikipedia.org/wiki/Boundary-value_analysis
+    - Algebra of sets: https://en.wikipedia.org/wiki/Algebra_of_sets
+    """
+    intervals = [(lower, upper) for lower in range(4) for upper in range(lower, 4)]
     for ranges in product(intervals, repeat=3):
         union = range_union(ranges)
         intersection = range_intersection(ranges)
         for point in (value / 2 for value in range(-1, 8)):
-            assert any(lower <= point <= upper for lower, upper in union) == any(
-                lower <= point <= upper for lower, upper in ranges)
-            assert (intersection is not None
-                    and intersection[0] <= point <= intersection[1]) == all(
-                lower <= point <= upper for lower, upper in ranges)
-        assert all(previous[1] < following[0]
-                   for previous, following in zip(union, union[1:]))
+            # membership property: x in union iff x in some input
+            assert any(lower <= point <= upper for lower, upper in union) == \
+                   any(lower <= point <= upper for lower, upper in ranges)
+            # membership property: x in intersection iff x in all inputs
+            assert (intersection is not None and intersection[0] <= point <= intersection[1]) == \
+                   all(lower <= point <= upper for lower, upper in ranges)
+        # canonical form: output sorted and non-overlapping
+        assert all(previous[1] < following[0] for previous, following in zip(union, union[1:]))
+        # idempotence: union(union(x)) = union(x)
         assert range_union(union) == union
 
 
