@@ -44,6 +44,38 @@ def test_range_operations_dates():
     assert range_intersection(ranges) == (date(2026, 10, 3), date(2026, 10, 5))
 
 
+def test_range_operations_negative_and_touching_floats():
+    """
+    Negative floats, and floats touching at a shared endpoint, merge
+    and intersect at exactly that endpoint.
+    """
+    ranges = [(-0.1, 0.3), (-1.5, -0.1)]
+    assert range_union(ranges) == [(-1.5, 0.3)]
+    assert range_intersection(ranges) == (-0.1, -0.1)
+
+
+def test_range_operations_many_float_ranges():
+    """
+    Large float inputs, such as measurement windows, are handled in any order.
+    """
+    # each window overlaps the next one, so everything merges into one range
+    overlapping = [(i * 0.5, i * 0.5 + 0.75) for i in range(1000)]
+    assert range_union(overlapping) == [(0.0, 500.25)]
+    assert range_union(reversed(overlapping)) == [(0.0, 500.25)]
+    # the first and last windows are far apart, so nothing is shared
+    assert range_intersection(overlapping) is None
+
+    # each window leaves a gap before the next one, so none of them merge
+    disjoint = [(i * 2.0, i * 2.0 + 0.5) for i in range(1000)]
+    assert range_union(reversed(disjoint)) == disjoint
+    assert range_intersection(disjoint) is None
+
+    # windows that all contain 100.0 share exactly the narrowest span
+    nested = [(100.0 - i * 0.25, 100.0 + i * 0.25) for i in range(1, 1000)]
+    assert range_intersection(nested) == (99.75, 100.25)
+    assert range_union(nested) == [(100.0 - 999 * 0.25, 100.0 + 999 * 0.25)]
+
+
 def test_range_operations_generators_and_no_mutation():
     """
     Range operations accept generators and don't mutate input.
